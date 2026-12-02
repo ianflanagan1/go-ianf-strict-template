@@ -71,7 +71,7 @@ A core function earns its place by making a decision its test states. One that o
 | Rule | Core | Orchestrator | Driving adapter | Driven adapter | Entrypoint |
 |---|---|---|---|---|---|
 | I/O packages (`os`, `net`, `database/sql`, `math/rand`, `crypto/rand` and others) | Banned | Banned | Allowed | Allowed | Allowed |
-| Third-party packages that import an I/O package, at any depth | Banned | Banned | Allowed | Allowed | Allowed |
+| Third-party packages that import an I/O package, at any depth | Allowed when what the core calls and loads does nothing impure; see [what the core reaches](#what-the-core-reaches) | Banned | Allowed | Allowed | Allowed |
 | `context`, `log` | Banned | Allowed; take a `*slog.Logger` rather than logging globally | Allowed | Allowed | Allowed |
 | The clock (`time.Now`, `time.Sleep` and the like), printing (`fmt.Print*`), the global loggers | Banned | Banned | Allowed | Allowed | Allowed |
 | Reading configuration: environment variables, flags, `os.Args`, the env adapter | Banned | Banned | Banned | Banned | Allowed: read it all here and pass the values in |
@@ -85,7 +85,17 @@ Tests that need a real outside service, such as a database or a third-party API,
 
 Adapters are kept thin so decisions can't hide in them. When an adapter grows a decision, move the decision to the core and pass its result in.
 
-A third-party package the dependency check rejects can be allowed only in go-ianf-strict-baseline, after someone has read the code that projects call.
+A third-party package the orchestrators' dependency check rejects can be allowed only in go-ianf-strict-baseline, after someone has read the code that projects call.
+
+### What the core reaches
+
+The core may call and import code outside it, first-party or third-party, when that code does nothing impure. `verify` judges it by what its code does, never by its package's name or where it lives. It follows every call the code can make, at any depth and at the versions `go.mod` resolves, and the load-time code, `init` functions and package-level variables' initialisers, of every package the core imports, whether or not the core calls it. It reports each call in the core that reaches an impure operation outside the core, and each import whose loading does, with the path from the core's call to the operation. Take the value as an argument instead, or move the call to the shell.
+
+- **Impure operations** are the standard library's: the packages `os`, `syscall`, `net` (but not `net/url`, `net/netip` or `net/mail`), `plugin`, `log` and `log/slog`, `database/sql`, `io/ioutil`, `math/rand` and `crypto/rand`, with every package under them; the clock, timers, sleeping and the local time zone in `time`; `fmt.Print*`, `print` and `println`; reflection's calls by name; the file-system functions of `path/filepath` and the template packages; the runtime's state; `hash/maphash.MakeSeed`; and the MIME tables. A standard-library function is judged by that list alone, and its body isn't followed. The error types of those packages, such as `*os.PathError`, and their sentinel errors, such as `os.ErrNotExist`, are pure.
+- **So is** writing a package-level variable outside load-time code, passing one's address to a call (`mu.Lock()` on a package-level `sync.Mutex`), `unsafe`, and cgo.
+- **A call on a value a function was passed** is its caller's, and is judged where the caller passes the value: the core passing a pure function of its own to a third-party `Map` is fine, and passing it one that prints isn't. A call through a field of a struct the function was passed is its caller's too, and isn't followed further.
+- **A call on a value a function built** reaches the types SSA shows it can build: every one of them, when a value read at run time chooses. A method called on a value it can't trace, such as one another function returned, reaches every implementation of the interface that its package can see. A function value it can't trace can't be shown pure, and is reported.
+- **Code behind a false constant**, such as `if debug { ... }` with `const debug = false`, is skipped. Code behind a variable, such as a debug mode the caller can turn on, is followed.
 
 ## Examples
 
